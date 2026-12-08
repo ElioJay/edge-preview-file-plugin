@@ -120,6 +120,9 @@ function openInViewer(item) {
 }
 
 chrome.downloads.onCreated.addListener((item) => {
+  // The browser replays its download history through onCreated at startup;
+  // those items are already complete or interrupted, never in progress.
+  if (item.state !== 'in_progress') return;
   if (allowedDownloads.delete(item.url)) return;
   if (item.byExtensionId) return;
   if (!isHttpPreviewUrl(item.url)) return;
