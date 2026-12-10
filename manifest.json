@@ -3,7 +3,7 @@
   "name": "Preview Any File",
   "version": "0.1.0",
   "description": "在 Edge 中直接预览网页上的 TOML、YAML、JSON、JSONL、TXT、LOG、.env、Markdown、Shell 脚本文件，无需下载。",
-  "permissions": ["downloads", "webRequest"],
+  "permissions": ["downloads", "webRequest", "declarativeNetRequest"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "background.js"

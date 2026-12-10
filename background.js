@@ -19,6 +19,117 @@ const BINARY_PATH =
 // must not be treated as a preview request.
 const allowedDownloads = new Set();
 
+// In-place preview: a session rule rewrites the download response into a text
+// page at the original URL, so the content script can enhance it there.
+// Keyed by URL; each rule is removed after a while, or as soon as the URL
+// downloads again (the rewrite did not take effect).
+const inPlaceRules = new Map();
+const IN_PLACE_RULE_TTL = 10 * 60 * 1000;
+let nextRuleId = 1000;
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// In-place preview only beautifies when the content script runs, and content
+// scripts are injected where the manifest's match patterns say. A URL that is
+// intercepted for preview but does not match (for example a mixed-case
+// extension such as .Toml) keeps using the viewer instead.
+const contentScriptMatches = (() => {
+  const toRegExp = (glob) =>
+    new RegExp(
+      '^' +
+        glob
+          .split('*')
+          .map((part) => escapeRegExp(part))
+          .join('.*') +
+        '$'
+    );
+  const patterns = (chrome.runtime.getManifest().content_scripts || [])
+    .flatMap((script) => script.matches || [])
+    .map((pattern) => {
+      const match = /^(\*|https?):\/\/([^/]+)(\/.*)$/.exec(pattern);
+      if (!match) return null;
+      return {
+        scheme: match[1],
+        host: toRegExp(match[2]),
+        path: toRegExp(match[3]),
+      };
+    })
+    .filter(Boolean);
+  return (value) => {
+    const url = new URL(value);
+    const scheme = url.protocol.slice(0, -1);
+    return patterns.some(
+      (pattern) =>
+        (pattern.scheme === '*' || pattern.scheme === scheme) &&
+        pattern.host.test(url.host) &&
+        pattern.path.test(url.pathname)
+    );
+  };
+})();
+
+function removeInPlaceRule(url) {
+  const entry = inPlaceRules.get(url);
+  if (!entry) return;
+  inPlaceRules.delete(url);
+  clearTimeout(entry.timer);
+  try {
+    chrome.declarativeNetRequest
+      .updateSessionRules({ removeRuleIds: [entry.ruleId] })
+      .catch(() => {});
+  } catch {
+    // The API is unavailable; nothing to clean up.
+  }
+}
+
+// Resolves false when the rule could not be added, so the caller can fall
+// back to the viewer.
+function addInPlaceRule(url) {
+  if (inPlaceRules.has(url)) return Promise.resolve(true);
+  const ruleId = nextRuleId++;
+  try {
+    return chrome.declarativeNetRequest
+      .updateSessionRules({
+        // The service worker can restart with a fresh counter while old rules
+        // are still in the session, so make sure the id is free first.
+        removeRuleIds: [ruleId],
+        addRules: [
+          {
+            id: ruleId,
+            priority: 1,
+            action: {
+              type: 'modifyHeaders',
+              responseHeaders: [
+                {
+                  header: 'content-type',
+                  operation: 'set',
+                  value: 'text/plain; charset=utf-8',
+                },
+                { header: 'content-disposition', operation: 'remove' },
+              ],
+            },
+            condition: {
+              regexFilter: '^' + escapeRegExp(url) + '$',
+              resourceTypes: ['main_frame'],
+            },
+          },
+        ],
+      })
+      .then(() => {
+        const timer = setTimeout(
+          () => removeInPlaceRule(url),
+          IN_PLACE_RULE_TTL
+        );
+        inPlaceRules.set(url, { ruleId, timer });
+        return true;
+      })
+      .catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 function isHttpPreviewUrl(value) {
   try {
     const url = new URL(value);
@@ -92,19 +203,20 @@ function probe(url) {
 }
 
 // Holds the download while the server is asked, so a file that is about to be
-// previewed is not written to disk. overLimit(info) says the file should have
-// been a normal download after all; it is resumed then.
-function holdDownload(item, overLimit) {
+// previewed is not written to disk. shouldResume(info) says the file should
+// have been a normal download after all; it is resumed then. Otherwise open
+// is called with the download item and the probe result.
+function holdDownload(item, shouldResume, open) {
   chrome.downloads.pause(item.id, () => {
     void chrome.runtime.lastError;
     probe(item.url).then((info) => {
-      if (!overLimit(info)) {
-        openInViewer(item);
+      if (shouldResume(info)) {
+        chrome.downloads.resume(item.id, () => {
+          void chrome.runtime.lastError;
+        });
         return;
       }
-      chrome.downloads.resume(item.id, () => {
-        void chrome.runtime.lastError;
-      });
+      open(item, info);
     });
   });
 }
@@ -131,7 +243,7 @@ chrome.webRequest.onBeforeRequest.addListener(
 // A tab with no page of its own (opened by Ctrl- or middle-click just for
 // this link) is closed by the browser once the download starts, so it gets a
 // new tab, as does a download whose tab is unknown.
-function showViewer(tabId, url) {
+function showUrl(tabId, url) {
   const openNewTab = () => chrome.tabs.create({ url });
   if (tabId === undefined) {
     openNewTab();
@@ -148,18 +260,34 @@ function showViewer(tabId, url) {
   });
 }
 
+function viewerUrl(url) {
+  return (
+    chrome.runtime.getURL('viewer.html') + '?src=' + encodeURIComponent(url)
+  );
+}
+
 function openInViewer(item) {
   const tabId = navigationTabs.get(item.url);
   navigationTabs.delete(item.url);
   chrome.downloads.cancel(item.id, () => {
     void chrome.runtime.lastError;
     Promise.resolve(chrome.downloads.erase({ id: item.id })).catch(() => {});
-    showViewer(
-      tabId,
-      chrome.runtime.getURL('viewer.html') +
-        '?src=' +
-        encodeURIComponent(item.url)
-    );
+    showUrl(tabId, viewerUrl(item.url));
+  });
+}
+
+// Takes the download over and sends the tab to the original URL; the session
+// rule added first makes the server's response render there as text. Falls
+// back to the viewer if the rule cannot be added.
+function openInPlace(item) {
+  const tabId = navigationTabs.get(item.url);
+  navigationTabs.delete(item.url);
+  chrome.downloads.cancel(item.id, () => {
+    void chrome.runtime.lastError;
+    Promise.resolve(chrome.downloads.erase({ id: item.id })).catch(() => {});
+    addInPlaceRule(item.url).then((added) => {
+      showUrl(tabId, added ? item.url : viewerUrl(item.url));
+    });
   });
 }
 
@@ -179,20 +307,37 @@ chrome.downloads.onCreated.addListener((item) => {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
   if (isHttpPreviewUrl(item.url)) {
-    if (!SIZE_LIMITED_PATH.test(url.pathname)) {
+    // A pending rule means this URL downloaded again: the rewrite did not
+    // take effect (for example a cached response), so use the viewer.
+    if (inPlaceRules.has(item.url)) {
+      removeInPlaceRule(item.url);
       openInViewer(item);
+      return;
+    }
+    if (!contentScriptMatches(item.url)) {
+      openInViewer(item);
+      return;
+    }
+    if (!SIZE_LIMITED_PATH.test(url.pathname)) {
+      openInPlace(item);
       return;
     }
     // totalBytes is still 0 when a download is created, so hold the download
     // while asking the server. Over the limit it resumes as a normal download;
-    // an unknown size falls back to the viewer, which enforces the limit while
-    // reading.
+    // an unknown size uses the viewer, which enforces the limit while reading.
     holdDownload(
       item,
       (info) =>
         info !== null &&
         info.length !== null &&
-        info.length > MAX_PREVIEW_BYTES
+        info.length > MAX_PREVIEW_BYTES,
+      (heldItem, info) => {
+        if (info === null || info.length === null) {
+          openInViewer(heldItem);
+          return;
+        }
+        openInPlace(heldItem);
+      }
     );
     return;
   }
@@ -208,6 +353,7 @@ chrome.downloads.onCreated.addListener((item) => {
       info === null ||
       info.length === null ||
       info.length > MAX_UNKNOWN_BYTES ||
-      isBinaryType(info.type)
+      isBinaryType(info.type),
+    openInViewer
   );
 });

@@ -5,7 +5,7 @@
 ## 功能
 
 - **就地美化**：网页以 `text/plain` 返回 `.toml` / `.yaml` / `.yml` / `.json` / `.jsonc` / `.json5` / `.jsonl` / `.txt` / `.log` / `.sh` / `.bash` / `.zsh` / `.md` / `.markdown` 或 .env 类文件时，内容脚本在原页面替换为预览视图，地址栏 URL 保持不变。JSON 以 `application/json`、`text/json` 或 `+json` 返回时同样会被就地美化。YAML 以 `text/yaml`、`text/x-yaml` 返回，LOG 以 `text/x-log`、`text/log` 返回，Markdown 以 `text/markdown`、`text/x-markdown` 返回，或 Shell 脚本以 `text/x-sh`、`text/x-shellscript` 返回时，Edge 同样按纯文本显示，也会被就地美化。就地美化页面和查看器一样有「下载原文件」按钮，保存的是服务器上的原始文件。
-- **下载拦截**：网页以 `application/toml`、`application/yaml`、`application/x-yaml`、`application/x-sh`、`application/octet-stream` 等会触发下载的类型返回上述文件时，扩展取消下载，在点击链接的那个页签里打开查看器，浏览器的后退键可以回到原页面，前进键再回到查看器。Ctrl / 中键点击这类本来就要新开页签的操作，仍在新页签打开。
+- **下载拦截**：网页以 `application/toml`、`application/yaml`、`application/x-yaml`、`application/x-sh`、`application/octet-stream` 等会触发下载的类型返回上述文件时，扩展取消下载，改为在原地址就地美化：先加一条临时的响应头改写规则，让浏览器把该地址按纯文本渲染，再在点击链接的那个页签里重新打开原地址，地址栏 URL 不变，后退键可以回到原页面，前进键再回到美化后的页面。规则加不上，或改写没有生效（例如响应来自缓存、地址大小写不在内容脚本匹配范围内）时，回退到查看器。Ctrl / 中键点击这类本来就要新开页签的操作，仍在新页签打开。
 - **未知类型的小文件**：不在上述类型里的 http(s) 下载，服务器报告的大小不超过 1 MB、且不像二进制文件时，也会取消下载并打开查看器。类型按 扩展名 → Content-Type → 内容嗅探 → TXT 兜底 的顺序识别：Content-Type 是 YAML / TOML / JSON / Markdown / Shell / LOG 的直接按该类型显示；内容是合法 JSON、JSONL 或以 `#!` 开头的 shell 脚本时自动识别；都认不出就按 TXT 显示，并提示「未能识别文件类型」。图片、PDF、压缩包、可执行文件等二进制文件（按扩展名或 Content-Type 判断）照常下载；两者都判断不出来的二进制由查看器按字节识别，显示「无法预览」和「下载原文件」。识别规则在 `src/detect.js`。
 - **查看器**：语法高亮、行号、复制、原始文本切换、下载原文件。TXT 只显示纯文本和行号，没有高亮和「原始文本」切换。
 - **换行（Alt+Z）**：查看器和就地美化页面都可以按 Alt+Z 在「不换行」和「自动换行」之间切换，每次打开文件默认不换行，状态不记忆，没有对应按钮。换行后长行在窗口宽度处折行，行号只标在折行的第一行，和 VS Code 一样；高亮、复制、「原始文本」切换照常可用。切换前后视图顶部的那一行保持不变。Markdown 预览本来就是换行排版，按 Alt+Z 只影响切到「源码」后的显示。
@@ -31,7 +31,7 @@
 打开任意网页上的 `.toml`、`.yaml`、`.yml`、`.json`、`.jsonc`、`.json5`、`.jsonl`、`.txt`、`.log`、`.sh`、`.bash`、`.zsh`、`.md`、`.markdown`、.env 类文件链接：
 
 - 服务器以 `text/plain`（YAML 还包括 `text/yaml`、`text/x-yaml`；LOG 还包括 `text/x-log`、`text/log`；Markdown 还包括 `text/markdown`、`text/x-markdown`；Shell 脚本还包括 `text/x-sh`、`text/x-shellscript`）返回：页面会被就地美化。JSON 以 `application/json`、`text/json` 或 `+json` 返回时也由本插件就地美化。
-- 服务器以 `application/toml`、`application/yaml`、`application/x-yaml`、`application/x-sh` 或 `application/octet-stream` 返回：浏览器会短暂开始下载，扩展会取消下载，并在当前页签打开查看器，后退即可回到原页面。
+- 服务器以 `application/toml`、`application/yaml`、`application/x-yaml`、`application/x-sh` 或 `application/octet-stream` 返回：浏览器会短暂开始下载，扩展会取消下载，并在当前页签按原地址就地美化（URL 不变），后退即可回到原页面；改写规则不生效时回退到查看器。
 - 其他类型的下载：服务器报告大小不超过 1 MB 且不像二进制文件时，同样会取消下载并打开查看器；类型按上面的顺序识别，认不出就按 TXT 显示。
 
 ## 权限说明
@@ -39,34 +39,36 @@
 | 权限 | 用途 |
 | --- | --- |
 | `downloads` | 取消或暂停 `.toml` / `.yaml` / `.yml` / `.json` / `.jsonc` / `.json5` / `.jsonl` / `.txt` / `.log` / `.sh` / `.bash` / `.zsh` / `.md` / `.markdown` / .env 类文件下载，以及不超过 1 MB 的未知类型文本文件下载；查看器和就地美化页面里的「下载原文件」 |
-| `webRequest` | 记下每个文件地址是从哪个页签发起的导航，下载出现时据此在同一页签打开查看器；只观察请求，不拦截、不修改 |
+| `webRequest` | 记下每个文件地址是从哪个页签发起的导航，下载出现时据此在同一页签打开就地美化页面或查看器；只观察请求，不拦截、不修改 |
+| `declarativeNetRequest` | 下载拦截时就地美化：临时把该地址的响应头改写为 `text/plain` 并去掉 `Content-Disposition`，让浏览器在原地址按纯文本渲染。规则只匹配该 URL 的主页面导航，10 分钟后自动移除，浏览器重启后也会清空 |
 | `http://*/*`、`https://*/*` | 内容脚本匹配 `.toml` / `.yaml` / `.yml` / `.json` / `.jsonc` / `.json5` / `.jsonl` / `.txt` / `.log` / `.sh` / `.bash` / `.zsh` / `.md` / `.markdown` / .env 类文件 URL；查看器重新 fetch 原文件（带 cookie）；对 `.txt` / `.log` / `.sh` / `.bash` / `.zsh` 下载和未知类型下载发 HEAD 请求查询大小与 Content-Type；就地美化页面在编码可能有误时重新请求一次原文件 |
 
 不需要文件系统权限。本地 `file://` 文件不在本扩展范围内——Edge 本身会以纯文本打开它们。
 
 ## 已知限制
 
-- 显式「另存为」一个 `.toml` / `.yaml` / `.yml` / `.json` / `.jsonc` / `.json5` / `.jsonl` / `.txt` / `.log` / `.sh` / `.bash` / `.zsh` / `.md` / `.markdown` / .env 类文件也会被接管；查看器里提供了「下载原文件」。
+- 显式「另存为」一个 `.toml` / `.yaml` / `.yml` / `.json` / `.jsonc` / `.json5` / `.jsonl` / `.txt` / `.log` / `.sh` / `.bash` / `.zsh` / `.md` / `.markdown` / .env 类文件也会被接管；就地美化页面和查看器里都提供了「下载原文件」。
 - 下载条目可能闪现一下，取消后会从下载列表移除。
-- 以下情况对不上发起的页签，查看器仍新开页签：带 `download` 属性的链接（浏览器直接下载，没有页面导航）；Ctrl / 中键点击；在空白页签（如新标签页）里打开文件地址，这时空白页签会留在原地。
+- 以下情况对不上发起的页签，就地美化页面或查看器仍新开页签：带 `download` 属性的链接（浏览器直接下载，没有页面导航）；Ctrl / 中键点击；在空白页签（如新标签页）里打开文件地址，这时空白页签会留在原地。
 - 内容脚本只匹配全小写或全大写后缀（`.toml` / `.TOML`、`.yaml` / `.YAML`、`.yml` / `.YML`、`.txt` / `.TXT`、`.log` / `.LOG`、`.env` / `.ENV`、`.md` / `.MD`、`.markdown` / `.MARKDOWN`、`.json` / `.JSON`（含 `.jsonc`、`.json5`、`.jsonl`）、`.sh` / `.SH`、`.bash` / `.BASH`、`.zsh` / `.ZSH`）；混合大小写（如 `.Yaml`）不会触发就地美化，但下载拦截仍会处理。
 - 文件大于 1 MB 时关闭语法高亮，只显示原文；LOG 的阈值是 5 MB。就地美化页面会提示「文件较大，已关闭语法高亮」，查看器不提示。
 - LOG 高亮在主线程同步完成，接近 5 MB 的日志打开时页面会卡住约 5 秒；从「原始文本」切回「高亮」时会重新渲染，再卡几秒。
 - 所有 `.txt` / `.log` 链接都会被接管，包括各站点的 `robots.txt` 这类文件。
-- 50 MB 以内的 `.sh` / `.bash` / `.zsh` 下载链接（如各种 `install.sh`）也会先在查看器里显示，要保存文件需点「下载原文件」。
+- 50 MB 以内的 `.sh` / `.bash` / `.zsh` 下载链接（如各种 `install.sh`）也会先在就地美化页面里显示，要保存文件需点「下载原文件」。
 - `.zsh` 也按 bash 语法高亮：zsh 的参数标志（如 `${(j:,:)arr}`）会被拆成几段着色，zsh 独有的内置命令（如 `setopt`、`print`）不按内置命令着色。
 - `.env.*` 的排除名单只列了常见格式。不在名单里的后缀（比如某种少见的二进制格式）仍会按 .env 接管。
 - .env 的写法各实现并不统一（如 `#` 什么时候算注释），高亮按上面的通用规则，和具体加载库的解析结果可能有出入。
 - `.txt` / `.log` / `.sh` / `.bash` / `.zsh` 超过 50 MB 时不接管：
   - 就地美化：保留浏览器原生的纯文本显示。
-  - 下载拦截：浏览器创建下载时还不知道文件大小，所以扩展先暂停下载，向服务器发一个 HEAD 请求读 `Content-Length`。超过 50 MB 就恢复原下载，照常下载；否则取消下载并打开查看器。HEAD 请求 5 秒内没有返回，或服务器没给大小，也会打开查看器。
+  - 下载拦截：浏览器创建下载时还不知道文件大小，所以扩展先暂停下载，向服务器发一个 HEAD 请求读 `Content-Length`。超过 50 MB 就恢复原下载，照常下载；不超过 50 MB 则取消下载并按原地址就地美化。HEAD 请求 5 秒内没有返回，或服务器没给大小，则打开查看器，由查看器边读边计数兜住大小未知的大文件。
   - 查看器：边读边计数，超过 50 MB 立即停止读取，提示「文件过大」并提供「下载原文件」。
+- 就地美化靠临时改写响应头实现。浏览器缓存里已有该地址的响应、或站点以其他方式绕过了规则时，同一个地址会再次触发下载；扩展检测到后改为打开查看器，不会循环。规则 10 分钟后移除，之后再直接打开同一地址会恢复成浏览器默认的下载行为。
 - 未知类型的 1 MB 上限按服务器 HEAD 响应里的 `Content-Length` 判断（压缩传输时是压缩后的大小）。HEAD 被拒绝、5 秒内没有响应或没有 `Content-Length` 时，按普通下载处理，不接管。
 - `blob:`、`data:` 下载拿不到内容，无法预览，照常下载。
 - 未知类型的下载会先暂停并发一次 HEAD 请求，下载列表里可能短暂出现条目；超过 1 MB 或判定为二进制时恢复下载。
 - 二进制文件按扩展名和 Content-Type 放行；两者都判断不出来、内容又是二进制的文件会被接管一次，查看器提示「无法预览」并提供「下载原文件」。
 - 直接打开未知类型的 URL（不是下载）仍由浏览器原生显示，不做就地美化。
-- 服务器返回 HTML（例如登录页）时，查看器按原文显示并给出提示。
+- 服务器返回 HTML（例如登录页）时，查看器按原文显示并给出提示；已知类型的下载走就地美化时没有这一步检测，会按 URL 对应的类型显示 HTML 源码。
 - Alt+Z 和 NVIDIA 显卡驱动附带的游戏内覆盖（GeForce Experience / NVIDIA App）的默认快捷键相同；开着这个覆盖时按键会被它先截走，需要在 NVIDIA 设置里改掉或关掉覆盖。
 - 换行视图第一次打开时要把全文逐行排版，50 MB 的文件约需 4 秒，之后再切换几乎是瞬时的；文件内容变化（切换原始文本、格式化）后会重新排版。
 - 换行视图里，还没滚动到的部分按每行一行高度估算，所以长文件的滚动条长度是估算的，滚动时会微调。
@@ -81,8 +83,8 @@
 
 ```
 manifest.json          MV3 清单
-background.js          Service Worker：拦截 .toml / .yaml / .yml / .json / .jsonl / .txt / .log / .sh / .md / .env 类文件下载，以及不超过 1 MB 的未知类型文本文件下载
-viewer.html            下载被拦截后的查看器页面
+background.js          Service Worker：拦截 .toml / .yaml / .yml / .json / .jsonl / .txt / .log / .sh / .md / .env 类文件下载，以及不超过 1 MB 的未知类型文本文件下载；就地美化时临时改写响应头，回退时打开查看器
+viewer.html            未知类型和回退情况下的查看器页面
 viewer.js              查看器：fetch 原文件并渲染
 viewer.css             查看器 + 内容脚本共用的样式
 src/
@@ -161,16 +163,16 @@ node tests/e2e.cjs
 - `text/plain` 页面就地美化、URL 不变、token 与行号存在
 - TOML、YAML、JSON、JSONL、JSONC、TXT、LOG、.env、Markdown、Shell 各自的就地美化页面都有「下载原文件」：点击后下载完成，保存的字节与服务器原文件一致（含 GBK 文件），页面不跳转、不打开查看器
 - 带 query string 的 URL 也能匹配
-- `application/toml` 下载被接管并在查看器里渲染
-- 查看器在当前页签打开、页签数不变；后退回到原页面，前进重新显示查看器；Ctrl+点击仍新开页签且原页面不变；查看器里再点会下载的链接也在同一页签打开，可后退
+- `application/toml` 下载被接管并在原地址就地渲染
+- 下载就地美化在当前页签打开、页签数不变；后退回到原页面，前进重新显示就地页面；Ctrl+点击仍新开页签且原页面不变；就地页面里再点会下载的链接也在同一页签打开，可后退
 - YAML：`text/plain`、`text/yaml`、`text/x-yaml`（含大写 `.YML`）就地美化，key / boolean / null / anchor 高亮正确
-- YAML：`application/x-yaml` 下载被接管并在查看器里渲染
+- YAML：`application/x-yaml` 下载被接管并在原地址渲染
 - TXT：就地美化无高亮；2 MB 文件不出现「关闭高亮」提示
 - LOG：`text/plain`、`text/x-log` 就地高亮，ERROR / WARN / INFO 配色互不相同；2 MB 仍然高亮；6 MB 关闭高亮并提示
-- ENV：`.env`、`app.env`、`.env.example`、`.env.development.local` 就地高亮；注释、变量引用、`export`、多行字符串的识别符合预期；`.env.yaml` 仍按 YAML 渲染；`.env.local` 下载被接管并在查看器高亮；`.env.json` 按 JSON 显示；`.env.gpg` 下载不被拦截
-- MD：就地渲染标题、粗体、表格、任务列表、代码块；相对链接和图片按文件地址补全；`<script>`、`onerror`、`javascript:` 链接被清洗且没有执行；源码 / 预览切换；`text/markdown` + `.markdown` 就地渲染；下载被接管后查看器里的相对图片指向原文件目录
-- JSON：单行压缩的默认格式化，大整数、转义和空对象原样保留，行号随之变化；`null` 与 `true` / `false` 同色；原文 / 格式化切换，格式化后仍可切原始文本；已换行的默认显示原文；不合法时提示出错位置且没有格式化按钮；`.jsonc`、`.json5` 只高亮不报错；`application/json`、`text/json`、`+json` 均接管；`.jsonl` 只高亮不格式化；下载被接管后查看器默认格式化
-- 换行：默认不换行；Alt+Z 切到换行视图且没有横向滚动，行数不变，折行的长行高度增加、下一行行号正确；多行字符串的续行仍有高亮；选中复制得到原文、不带行号；换行时切换原始文本 / 高亮；再按 Alt+Z 回到不换行；切换前后顶部的行不变（含 200 行分块的边界行）；查看器里同样可用；Markdown 预览时按 Alt+Z 不影响预览，切到源码即为换行视图
-- 编码：GBK 文件声明 utf-8、未声明、声明 iso-8859-1 时都显示正确；UTF-8 文件未声明编码时显示正确；声明 big5 的 Big5 文件按声明显示；查看器正确显示 GBK 的 `.md` 和 `.txt`（分别走不限大小和限大小两条读取路径）
+- ENV：`.env`、`app.env`、`.env.example`、`.env.development.local` 就地高亮；注释、变量引用、`export`、多行字符串的识别符合预期；`.env.yaml` 仍按 YAML 渲染；`.env.local` 下载被接管并在原地址高亮；`.env.json` 按 JSON 显示；`.env.gpg` 下载不被拦截
+- MD：就地渲染标题、粗体、表格、任务列表、代码块；相对链接和图片按文件地址补全；`<script>`、`onerror`、`javascript:` 链接被清洗且没有执行；源码 / 预览切换；`text/markdown` + `.markdown` 就地渲染；下载被接管后就地页面里的相对图片指向原文件目录
+- JSON：单行压缩的默认格式化，大整数、转义和空对象原样保留，行号随之变化；`null` 与 `true` / `false` 同色；原文 / 格式化切换，格式化后仍可切原始文本；已换行的默认显示原文；不合法时提示出错位置且没有格式化按钮；`.jsonc`、`.json5` 只高亮不报错；`application/json`、`text/json`、`+json` 均接管；`.jsonl` 只高亮不格式化；下载被接管后就地默认格式化
+- 换行：默认不换行；Alt+Z 切到换行视图且没有横向滚动，行数不变，折行的长行高度增加、下一行行号正确；多行字符串的续行仍有高亮；选中复制得到原文、不带行号；换行时切换原始文本 / 高亮；再按 Alt+Z 回到不换行；切换前后顶部的行不变（含 200 行分块的边界行）；下载就地页面和查看器里同样可用；Markdown 预览时按 Alt+Z 不影响预览，切到源码即为换行视图
+- 编码：GBK 文件声明 utf-8、未声明、声明 iso-8859-1 时都显示正确；UTF-8 文件未声明编码时显示正确；声明 big5 的 Big5 文件按声明显示；下载就地显示 GBK 的 `.md` 和 `.txt`（分别走不限大小和限大小两条读取路径）
 - SHELL：`.sh`（`text/plain`）、`.bash`（`text/x-shellscript`）、`.zsh`（`text/x-sh`）就地高亮，shebang、关键字、变量、函数名、内置命令都能识别，内置命令和函数名有专属配色
-- TXT、LOG、SH 各自：超过 50 MB 时保留浏览器原生显示；下载被接管并在查看器显示；超过 50 MB 且大小已知时正常下载完整文件；大小未知且超过 50 MB 时查看器提示文件过大
+- TXT、LOG、SH 各自：超过 50 MB 时保留浏览器原生显示；不超过 50 MB 的下载被接管并在原地址显示；超过 50 MB 且大小已知时正常下载完整文件；大小未知且超过 50 MB 时查看器提示文件过大
