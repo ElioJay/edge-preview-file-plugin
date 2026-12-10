@@ -63,4 +63,13 @@
     language: 'json5',
     extensions: ['json5'],
   });
+
+  // JSON Lines: one JSON value per line. Formatting each line would break the
+  // line-delimited shape, so this type is highlighted only.
+  window.TPV.registry.register({
+    id: 'jsonl',
+    label: 'JSONL',
+    language: 'json',
+    extensions: ['jsonl'],
+  });
 })();

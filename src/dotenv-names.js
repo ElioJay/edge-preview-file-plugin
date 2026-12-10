@@ -7,7 +7,8 @@
   // (.env.json) or binary / encrypted / compressed (.env.gpg), not dotenv.
   const OTHER_FORMATS = [
     // data and markup
-    'json', 'jsonc', 'json5', 'yaml', 'yml', 'toml', 'xml', 'html', 'htm',
+    'json', 'jsonc', 'json5', 'jsonl', 'yaml', 'yml', 'toml', 'xml', 'html',
+    'htm',
     'md', 'csv', 'tsv', 'ini', 'txt', 'log',
     // code
     'js', 'mjs', 'cjs', 'ts', 'py', 'rb', 'php', 'sh', 'bash', 'ps1', 'go',

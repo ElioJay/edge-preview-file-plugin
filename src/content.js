@@ -13,8 +13,9 @@
   }
 
   // Only restyle the browser's plain-text rendering, which Edge also uses for
-  // the YAML, log, Markdown and shell text types below. A matching URL that
-  // returns HTML is a normal page and must be left untouched.
+  // the YAML, log, Markdown and shell text types below, plus its JSON viewer.
+  // A matching URL that returns HTML is a normal page and must be left
+  // untouched.
   const PLAIN_TEXT_TYPES = [
     'text/plain',
     'text/yaml',
@@ -26,7 +27,15 @@
     'text/x-sh',
     'text/x-shellscript',
   ];
-  if (!PLAIN_TEXT_TYPES.includes(document.contentType)) return;
+  const contentType = (document.contentType || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  const isJson =
+    contentType === 'application/json' ||
+    contentType === 'text/json' ||
+    contentType.endsWith('+json');
+  if (!PLAIN_TEXT_TYPES.includes(contentType) && !isJson) return;
 
   const renderer = TPV.registry.getByUrl(location.href);
   if (!renderer) return;

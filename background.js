@@ -1,7 +1,7 @@
 importScripts('src/dotenv-names.js');
 
 const PREVIEW_PATH =
-  /\.(?:toml|ya?ml|json[c5]?|txt|log|env|md|markdown|sh|bash|zsh)$/i;
+  /\.(?:toml|ya?ml|json[c5l]?|txt|log|env|md|markdown|sh|bash|zsh)$/i;
 const SIZE_LIMITED_PATH = /\.(?:txt|log|sh|bash|zsh)$/i;
 // Same limit as maxBytes in src/renderers/txt.js, log.js and shell.js.
 // Checked here only when the server reports a size; otherwise the viewer
