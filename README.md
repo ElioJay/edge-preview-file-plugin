@@ -6,6 +6,7 @@
 
 - **就地美化**：网页以 `text/plain` 返回 `.toml` / `.yaml` / `.yml` / `.json` / `.jsonc` / `.json5` / `.jsonl` / `.txt` / `.log` / `.sh` / `.bash` / `.zsh` / `.md` / `.markdown` 或 .env 类文件时，内容脚本在原页面替换为预览视图，地址栏 URL 保持不变。JSON 以 `application/json`、`text/json` 或 `+json` 返回时同样会被就地美化。YAML 以 `text/yaml`、`text/x-yaml` 返回，LOG 以 `text/x-log`、`text/log` 返回，Markdown 以 `text/markdown`、`text/x-markdown` 返回，或 Shell 脚本以 `text/x-sh`、`text/x-shellscript` 返回时，Edge 同样按纯文本显示，也会被就地美化。就地美化页面和查看器一样有「下载原文件」按钮，保存的是服务器上的原始文件。
 - **下载拦截**：网页以 `application/toml`、`application/yaml`、`application/x-yaml`、`application/x-sh`、`application/octet-stream` 等会触发下载的类型返回上述文件时，扩展取消下载，在点击链接的那个页签里打开查看器，浏览器的后退键可以回到原页面，前进键再回到查看器。Ctrl / 中键点击这类本来就要新开页签的操作，仍在新页签打开。
+- **未知类型的小文件**：不在上述类型里的 http(s) 下载，服务器报告的大小不超过 1 MB、且不像二进制文件时，也会取消下载并打开查看器。类型按 扩展名 → Content-Type → 内容嗅探 → TXT 兜底 的顺序识别：Content-Type 是 YAML / TOML / JSON / Markdown / Shell / LOG 的直接按该类型显示；内容是合法 JSON、JSONL 或以 `#!` 开头的 shell 脚本时自动识别；都认不出就按 TXT 显示，并提示「未能识别文件类型」。图片、PDF、压缩包、可执行文件等二进制文件（按扩展名或 Content-Type 判断）照常下载；两者都判断不出来的二进制由查看器按字节识别，显示「无法预览」和「下载原文件」。识别规则在 `src/detect.js`。
 - **查看器**：语法高亮、行号、复制、原始文本切换、下载原文件。TXT 只显示纯文本和行号，没有高亮和「原始文本」切换。
 - **换行（Alt+Z）**：查看器和就地美化页面都可以按 Alt+Z 在「不换行」和「自动换行」之间切换，每次打开文件默认不换行，状态不记忆，没有对应按钮。换行后长行在窗口宽度处折行，行号只标在折行的第一行，和 VS Code 一样；高亮、复制、「原始文本」切换照常可用。切换前后视图顶部的那一行保持不变。Markdown 预览本来就是换行排版，按 Alt+Z 只影响切到「源码」后的显示。
 - **JSON / JSONL**：`.json` 显示带行号的高亮源码，另有「格式化 / 原文」切换。压缩成一行的 JSON 默认就展开成两空格缩进的格式。格式化只调整缩进和换行，数字和字符串原样保留，不经过 `JSON.parse` 转换，超过 2^53 的大整数 ID 不会丢精度；复制按钮复制当前显示的内容。不是合法 JSON 时按原文显示，并提示 `JSON.parse` 给出的出错位置。`.jsonl` 按 JSON 语法高亮，保持一行一个 JSON 值的原始分行，不提供格式化。`.jsonc`（允许注释，如 VS Code 配置、`tsconfig`）和 `.json5` 不是严格 JSON，只高亮不格式化。以 `application/json`、`text/json` 或 `+json` 类型返回的响应也由本插件接管，不再交给 Edge 自带的 JSON 查看器。
@@ -31,14 +32,15 @@
 
 - 服务器以 `text/plain`（YAML 还包括 `text/yaml`、`text/x-yaml`；LOG 还包括 `text/x-log`、`text/log`；Markdown 还包括 `text/markdown`、`text/x-markdown`；Shell 脚本还包括 `text/x-sh`、`text/x-shellscript`）返回：页面会被就地美化。JSON 以 `application/json`、`text/json` 或 `+json` 返回时也由本插件就地美化。
 - 服务器以 `application/toml`、`application/yaml`、`application/x-yaml`、`application/x-sh` 或 `application/octet-stream` 返回：浏览器会短暂开始下载，扩展会取消下载，并在当前页签打开查看器，后退即可回到原页面。
+- 其他类型的下载：服务器报告大小不超过 1 MB 且不像二进制文件时，同样会取消下载并打开查看器；类型按上面的顺序识别，认不出就按 TXT 显示。
 
 ## 权限说明
 
 | 权限 | 用途 |
 | --- | --- |
-| `downloads` | 取消或暂停 `.toml` / `.yaml` / `.yml` / `.json` / `.jsonc` / `.json5` / `.jsonl` / `.txt` / `.log` / `.sh` / `.bash` / `.zsh` / `.md` / `.markdown` / .env 类文件下载；查看器和就地美化页面里的「下载原文件」 |
+| `downloads` | 取消或暂停 `.toml` / `.yaml` / `.yml` / `.json` / `.jsonc` / `.json5` / `.jsonl` / `.txt` / `.log` / `.sh` / `.bash` / `.zsh` / `.md` / `.markdown` / .env 类文件下载，以及不超过 1 MB 的未知类型文本文件下载；查看器和就地美化页面里的「下载原文件」 |
 | `webRequest` | 记下每个文件地址是从哪个页签发起的导航，下载出现时据此在同一页签打开查看器；只观察请求，不拦截、不修改 |
-| `http://*/*`、`https://*/*` | 内容脚本匹配 `.toml` / `.yaml` / `.yml` / `.json` / `.jsonc` / `.json5` / `.jsonl` / `.txt` / `.log` / `.sh` / `.bash` / `.zsh` / `.md` / `.markdown` / .env 类文件 URL；查看器重新 fetch 原文件（带 cookie）；对 `.txt` / `.log` / `.sh` / `.bash` / `.zsh` 下载发 HEAD 请求查询大小；就地美化页面在编码可能有误时重新请求一次原文件 |
+| `http://*/*`、`https://*/*` | 内容脚本匹配 `.toml` / `.yaml` / `.yml` / `.json` / `.jsonc` / `.json5` / `.jsonl` / `.txt` / `.log` / `.sh` / `.bash` / `.zsh` / `.md` / `.markdown` / .env 类文件 URL；查看器重新 fetch 原文件（带 cookie）；对 `.txt` / `.log` / `.sh` / `.bash` / `.zsh` 下载和未知类型下载发 HEAD 请求查询大小与 Content-Type；就地美化页面在编码可能有误时重新请求一次原文件 |
 
 不需要文件系统权限。本地 `file://` 文件不在本扩展范围内——Edge 本身会以纯文本打开它们。
 
@@ -59,6 +61,11 @@
   - 就地美化：保留浏览器原生的纯文本显示。
   - 下载拦截：浏览器创建下载时还不知道文件大小，所以扩展先暂停下载，向服务器发一个 HEAD 请求读 `Content-Length`。超过 50 MB 就恢复原下载，照常下载；否则取消下载并打开查看器。HEAD 请求 5 秒内没有返回，或服务器没给大小，也会打开查看器。
   - 查看器：边读边计数，超过 50 MB 立即停止读取，提示「文件过大」并提供「下载原文件」。
+- 未知类型的 1 MB 上限按服务器 HEAD 响应里的 `Content-Length` 判断（压缩传输时是压缩后的大小）。HEAD 被拒绝、5 秒内没有响应或没有 `Content-Length` 时，按普通下载处理，不接管。
+- `blob:`、`data:` 下载拿不到内容，无法预览，照常下载。
+- 未知类型的下载会先暂停并发一次 HEAD 请求，下载列表里可能短暂出现条目；超过 1 MB 或判定为二进制时恢复下载。
+- 二进制文件按扩展名和 Content-Type 放行；两者都判断不出来、内容又是二进制的文件会被接管一次，查看器提示「无法预览」并提供「下载原文件」。
+- 直接打开未知类型的 URL（不是下载）仍由浏览器原生显示，不做就地美化。
 - 服务器返回 HTML（例如登录页）时，查看器按原文显示并给出提示。
 - Alt+Z 和 NVIDIA 显卡驱动附带的游戏内覆盖（GeForce Experience / NVIDIA App）的默认快捷键相同；开着这个覆盖时按键会被它先截走，需要在 NVIDIA 设置里改掉或关掉覆盖。
 - 换行视图第一次打开时要把全文逐行排版，50 MB 的文件约需 4 秒，之后再切换几乎是瞬时的；文件内容变化（切换原始文本、格式化）后会重新排版。
@@ -74,12 +81,13 @@
 
 ```
 manifest.json          MV3 清单
-background.js          Service Worker：拦截 .toml / .yaml / .yml / .json / .jsonl / .txt / .log / .sh / .md / .env 类文件下载
+background.js          Service Worker：拦截 .toml / .yaml / .yml / .json / .jsonl / .txt / .log / .sh / .md / .env 类文件下载，以及不超过 1 MB 的未知类型文本文件下载
 viewer.html            下载被拦截后的查看器页面
 viewer.js              查看器：fetch 原文件并渲染
 viewer.css             查看器 + 内容脚本共用的样式
 src/
   registry.js          渲染器注册表（按扩展名分发，可选按文件名规则兜底）
+  detect.js            未知类型识别：Content-Type 映射、内容嗅探、二进制判断（查看器加载）
   dotenv-names.js      哪些 .env.* 文件名算 .env（内容脚本、查看器、background.js 共用）
   decode.js            UTF-8 / GBK 解码规则（内容脚本、查看器共用）
   prism-config.js      在 Prism 之前加载，关掉它自动扫描页面高亮的行为
@@ -136,7 +144,8 @@ tests/
 4. 把 `http://*/*.<ext>*`、`https://*/*.<ext>*` 及大写形式加入 `content_scripts.matches`。
 5. 把扩展名加入 `background.js` 的 `PREVIEW_PATH`，否则会触发下载的响应不会被接管。
 6. 如果该类型有专属的 `text/*` MIME（Edge 会按纯文本显示），把它加入 `src/content.js` 的 `PLAIN_TEXT_TYPES`。
-7. 需要专属配色时在 `viewer.css` 里追加 `.token.*` 规则。注意 Prism 的 `alias` 会让一个 token 带多个类名，同优先级规则按先后顺序覆盖。
+7. 如果该类型也希望在未知扩展名的文件里按 Content-Type 或内容识别，在 `src/detect.js` 的 `BY_TYPE` 或 `fromText` 里补一条规则。
+8. 需要专属配色时在 `viewer.css` 里追加 `.token.*` 规则。注意 Prism 的 `alias` 会让一个 token 带多个类名，同优先级规则按先后顺序覆盖。
 
 ## 测试
 

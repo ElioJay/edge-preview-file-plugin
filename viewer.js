@@ -5,6 +5,10 @@
 
   document.documentElement.classList.add('tpv-active');
 
+  // Same limit as maxBytes in src/renderers/txt.js, used when the URL does not
+  // name a renderer and the type is only known after reading the file.
+  const FALLBACK_MAX_BYTES = 50 * 1024 * 1024;
+
   function fileName(url) {
     try {
       const base = new URL(url).pathname.split('/').pop() || 'untitled';
@@ -24,10 +28,9 @@
   // which always assumes UTF-8. Stops reading once the body passes maxBytes,
   // so an oversized file is never fully loaded. Content-Length is not
   // trusted: it may be missing or count compressed bytes.
-  async function readText(response, maxBytes) {
-    const type = response.headers.get('content-type');
+  async function readBytes(response, maxBytes) {
     if (!maxBytes) {
-      return TPV.decodeText(new Uint8Array(await response.arrayBuffer()), type);
+      return new Uint8Array(await response.arrayBuffer());
     }
     const reader = response.body.getReader();
     const chunks = [];
@@ -44,23 +47,22 @@
       }
       chunks.push(value);
     }
-    return TPV.decodeText(
-      new Uint8Array(await new Blob(chunks).arrayBuffer()),
-      type
-    );
+    return new Uint8Array(await new Blob(chunks).arrayBuffer());
   }
 
-  function showError(title, detail, url) {
+  function showError(title, detail, url, retry = true) {
     const wrap = TPV.app.el('div', 'tpv-error');
     wrap.appendChild(TPV.app.el('div', 'tpv-error-title', title));
     if (detail) wrap.appendChild(TPV.app.el('div', 'tpv-error-detail', detail));
     if (url) wrap.appendChild(TPV.app.el('code', 'tpv-error-url', url));
 
     const actions = TPV.app.el('div', 'tpv-error-actions');
-    const retry = TPV.app.el('button', 'tpv-btn', '重试');
-    retry.type = 'button';
-    retry.addEventListener('click', () => location.reload());
-    actions.appendChild(retry);
+    if (retry) {
+      const retryButton = TPV.app.el('button', 'tpv-btn', '重试');
+      retryButton.type = 'button';
+      retryButton.addEventListener('click', () => location.reload());
+      actions.appendChild(retryButton);
+    }
 
     if (url) {
       const downloadButton = TPV.app.el('button', 'tpv-btn', '下载原文件');
@@ -92,7 +94,8 @@
   }
 
   const name = fileName(src);
-  const renderer = TPV.registry.getByUrl(src);
+  const urlRenderer = TPV.registry.getByUrl(src);
+  const maxBytes = urlRenderer ? urlRenderer.maxBytes : FALLBACK_MAX_BYTES;
   document.title = name + ' · Preview Any File';
 
   const controller = new AbortController();
@@ -104,29 +107,47 @@
         throw new Error('HTTP ' + response.status + ' ' + response.statusText);
       }
       const type = (response.headers.get('content-type') || '').toLowerCase();
-      return readText(response, renderer && renderer.maxBytes).then(
-        (text) => ({ text, type })
-      );
+      return readBytes(response, maxBytes).then((bytes) => ({ bytes, type }));
     })
-    .then(({ text, type }) => {
+    .then(({ bytes, type }) => {
       clearTimeout(timer);
+      if (TPV.detect.isBinary(bytes)) {
+        showError(
+          '无法预览该文件',
+          '这是二进制文件（如图片、压缩包或可执行文件），查看器只支持文本文件。',
+          src,
+          false
+        );
+        return;
+      }
+      const text = TPV.decodeText(bytes, type);
       const isHtml = type.includes('text/html');
+      let renderer = urlRenderer;
+      let note = '';
+      if (isHtml) {
+        renderer = null;
+        note = '服务器返回的是 HTML 页面（可能需要登录），已按原文显示。';
+      } else if (!renderer) {
+        renderer = TPV.detect.fromContentType(type) || TPV.detect.fromText(text);
+        if (!renderer) {
+          renderer = TPV.registry.getById('txt');
+          note = '未能识别文件类型，已按纯文本显示。';
+        }
+      }
       TPV.app.renderPage({
         text,
         url: src,
         title: name,
-        renderer: isHtml ? null : renderer,
+        renderer,
         container: app,
         download: true,
-        note: isHtml
-          ? '服务器返回的是 HTML 页面（可能需要登录），已按原文显示。'
-          : '',
+        note,
       });
     })
     .catch((error) => {
       clearTimeout(timer);
       if (error && error.name === 'TooLargeError') {
-        const limit = Math.round(renderer.maxBytes / (1024 * 1024)) + ' MB';
+        const limit = Math.round(maxBytes / (1024 * 1024)) + ' MB';
         showError(
           '文件过大',
           '文件超过 ' + limit + '，不在查看器中打开，请下载原文件查看。',

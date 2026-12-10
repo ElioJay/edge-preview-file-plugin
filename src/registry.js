@@ -1,6 +1,7 @@
 (function () {
   const TPV = (window.TPV = window.TPV || {});
   const renderers = new Map();
+  const renderersById = new Map();
   // Renderers that also claim files by name (e.g. .env.local). Checked after
   // extensions, so .env.yaml still opens as YAML.
   const namedRenderers = [];
@@ -22,10 +23,14 @@
 
   TPV.registry = {
     register(renderer) {
+      renderersById.set(renderer.id, renderer);
       for (const extension of renderer.extensions) {
         renderers.set(extension.toLowerCase(), renderer);
       }
       if (renderer.filenames) namedRenderers.push(renderer);
+    },
+    getById(id) {
+      return renderersById.get(id) || null;
     },
     getByUrl(url) {
       const byExtension = renderers.get(extensionOf(url));
